@@ -1,103 +1,315 @@
 services:
+  # =========================================================
+  # 1. MESSAGING & STREAMING INGESTION (MQTT -> BRIDGE -> KAFKA)
+  # =========================================================
+  mqtt:
+    image: eclipse-mosquitto:2.0.20
+    ports:
+      - "${MQTT_PORT:-1883}:1883"
+    volumes:
+      - ./config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto_data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_pub -h 127.0.0.1 -p 1883 -t health/ping -m ok >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  kafka:
+    image: apache/kafka:3.9.1
+    ports:
+      - "${KAFKA_EXTERNAL_PORT:-29092}:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${KAFKA_EXTERNAL_PORT:-29092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+    restart: unless-stopped
+
+  # =========================================================
+  # 2. STORAGE LAYER (MYSQL MASTER, MONGODB RAW, POSTGRES WAREHOUSE)
+  # =========================================================
   mysql:
     image: mysql:8.0
+    command: ["--default-authentication-plugin=mysql_native_password"]
     environment:
-      MYSQL_DATABASE: network_master
-      MYSQL_USER: pid
-      MYSQL_PASSWORD: pidpassword
-      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-network_master}
+      MYSQL_USER: ${MYSQL_USER:-pid}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-pidpassword}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpassword}
     ports:
-      - "3306:3306"
+      - "${MYSQL_PORT:-3306}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
       - ./sql/mysql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 25s
+    restart: unless-stopped
 
   mongodb:
     image: mongo:7.0
     environment:
-      MONGO_INITDB_ROOT_USERNAME: pid
-      MONGO_INITDB_ROOT_PASSWORD: pidpassword
-      MONGO_INITDB_DATABASE: network_telemetry
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-pid}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-pidpassword}
+      MONGO_INITDB_DATABASE: ${MONGO_DATABASE:-network_telemetry}
     ports:
-      - "27018:27017"
+      - "${MONGO_PORT:-27018}:27017"
     volumes:
       - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet -u \"$${MONGO_INITDB_ROOT_USERNAME}\" -p \"$${MONGO_INITDB_ROOT_PASSWORD}\" --authenticationDatabase admin --eval \"db.adminCommand('ping').ok\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    restart: unless-stopped
 
   postgres:
-    image: postgres:15
+    image: postgres:15-alpine
     environment:
-      POSTGRES_DB: network_warehouse
-      POSTGRES_USER: pid
-      POSTGRES_PASSWORD: pidpassword
+      POSTGRES_DB: ${POSTGRES_DB:-network_warehouse}
+      POSTGRES_USER: ${POSTGRES_USER:-pid}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pidpassword}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./sql/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
 
-  dashboard:
-    build: ./src/dashboard
+  # =========================================================
+  # 3. SIMULATOR, BRIDGE, & SPARK STRUCTURED STREAMING
+  # =========================================================
+  simulator:
+    build:
+      context: .
+      dockerfile: src/Dockerfile
     environment:
-      POSTGRES_DSN: postgresql://pid:pidpassword@postgres:5432/network_warehouse
-      MONGODB_URI: mongodb://pid:pidpassword@mongodb:27017/network_telemetry?authSource=admin
+      MQTT_HOST: mqtt
+      MQTT_PORT: 1883
       MYSQL_HOST: mysql
-      MYSQL_DATABASE: network_master
-      MYSQL_USER: pid
-      MYSQL_PASSWORD: pidpassword
-    ports:
-      - "5000:5000"
-    depends_on:
-      - mysql
-      - mongodb
-      - postgres
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-network_master}
+      MYSQL_USER: ${MYSQL_USER:-pid}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-pidpassword}
+      INTERVAL_SECONDS: ${INTERVAL_SECONDS:-1}
+      FLASH_CROWD: ${FLASH_CROWD:-false}
+      FLASH_CROWD_AUTO_INTERVAL_SECONDS: ${FLASH_CROWD_AUTO_INTERVAL_SECONDS:-180}
+      FLASH_CROWD_DURATION_SECONDS: ${FLASH_CROWD_DURATION_SECONDS:-45}
+      COUNTER_RESET_PROBABILITY: ${COUNTER_RESET_PROBABILITY:-0.02}
+      INCONSISTENT_UNIT_PROBABILITY: ${INCONSISTENT_UNIT_PROBABILITY:-0.02}
+      AMBIGUOUS_UNIT_PROBABILITY: ${AMBIGUOUS_UNIT_PROBABILITY:-0.005}
+      MISSING_HEARTBEAT_PROBABILITY: ${MISSING_HEARTBEAT_PROBABILITY:-0.0}
+      MISSING_HEARTBEAT_OUTAGE_INTERVAL_SECONDS: ${MISSING_HEARTBEAT_OUTAGE_INTERVAL_SECONDS:-240}
+      MISSING_HEARTBEAT_OUTAGE_DURATION_SECONDS: ${MISSING_HEARTBEAT_OUTAGE_DURATION_SECONDS:-135}
+      RUN_ID: ${RUN_ID:-campus-demo-1}
+      INVENTORY_PATH: /app/config/campus.json
     volumes:
-      - ./src/etl:/app/etl:ro
+      - ./config/campus.json:/app/config/campus.json:ro
+    depends_on:
+      mqtt:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
 
-  airflow-postgres:
-    image: postgres:15
+  mqtt-kafka-bridge:
+    build:
+      context: .
+      dockerfile: src/Dockerfile
+    command: ["python", "-c", "from src.ingest import run_bridge; run_bridge()"]
     environment:
-      POSTGRES_DB: airflow
-      POSTGRES_USER: airflow
-      POSTGRES_PASSWORD: airflow
+      MQTT_HOST: mqtt
+      MQTT_PORT: 1883
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-campus.telemetry}
+      KAFKA_AUDIT_TOPIC: ${KAFKA_AUDIT_TOPIC:-campus.audit}
+    depends_on:
+      mqtt:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  spark-ingest:
+    build:
+      context: .
+      dockerfile: src/spark/Dockerfile
+    command:
+      - /opt/spark/bin/spark-submit
+      - --master
+      - local[2]
+      - /app/src/streaming.py
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-campus.telemetry}
+      KAFKA_AUDIT_TOPIC: ${KAFKA_AUDIT_TOPIC:-campus.audit}
+      MONGODB_URI: mongodb://${MONGO_USER:-pid}:${MONGO_PASSWORD:-pidpassword}@mongodb:27017/${MONGO_DATABASE:-network_telemetry}?authSource=admin
+      MONGO_DATABASE: ${MONGO_DATABASE:-network_telemetry}
+      POSTGRES_DSN: postgresql://${POSTGRES_USER:-pid}:${POSTGRES_PASSWORD:-pidpassword}@postgres:5432/${POSTGRES_DB:-network_warehouse}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-network_master}
+      MYSQL_USER: ${MYSQL_USER:-pid}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-pidpassword}
+      INVENTORY_PATH: /app/config/campus.json
+    volumes:
+      - ./src:/app/src:ro
+      - ./config:/app/config:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # =========================================================
+  # 4. BATCH ORCHESTRATION (AIRFLOW + ETL PANDAS)
+  # =========================================================
+  airflow-postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: ${AIRFLOW_DB:-airflow}
+      POSTGRES_USER: ${AIRFLOW_DB_USER:-airflow}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:-airflow}
     volumes:
       - airflow_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
 
   airflow:
-    image: apache/airflow:2.8.1
-    command: standalone
+    build:
+      context: .
+      dockerfile: src/airflow/Dockerfile
+    command:
+      - bash
+      - -c
+      - |
+        set -e
+        rm -f /opt/airflow/airflow-webserver.pid
+        airflow db migrate
+        airflow users create --username "${AIRFLOW_ADMIN_USER:-admin}" --password "${AIRFLOW_ADMIN_PASSWORD:-admin}" --firstname Admin --lastname PID --role Admin --email admin@campus.local || true
+        airflow webserver &
+        exec airflow scheduler
     environment:
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
-      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-postgres:5432/airflow
-      AIRFLOW__CORE__FERNET_KEY: ''
-      AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
-      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'false'
-      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: 'true'
-      AIRFLOW_ADMIN_PASSWORD: admin
-      _PIP_ADDITIONAL_REQUIREMENTS: "pandas==2.0.3 pymongo==4.6.1 psycopg2-binary==2.9.9"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER:-airflow}:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres:5432/${AIRFLOW_DB:-airflow}
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "true"
+      AIRFLOW__WEBSERVER__SECRET_KEY: pid-c-03-local-airflow-secret
+      POSTGRES_DSN: postgresql://${POSTGRES_USER:-pid}:${POSTGRES_PASSWORD:-pidpassword}@postgres:5432/${POSTGRES_DB:-network_warehouse}
+      MONGODB_URI: mongodb://${MONGO_USER:-pid}:${MONGO_PASSWORD:-pidpassword}@mongodb:27017/${MONGO_DATABASE:-network_telemetry}?authSource=admin
+      MONGO_DATABASE: ${MONGO_DATABASE:-network_telemetry}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-network_master}
+      MYSQL_USER: ${MYSQL_USER:-pid}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-pidpassword}
     ports:
-      - "8080:8080"
+      - "${AIRFLOW_PORT:-8080}:8080"
     volumes:
       - ./dags:/opt/airflow/dags
       - ./src/etl:/opt/airflow/etl
     depends_on:
-      - airflow-postgres
-      - mongodb
-      - postgres
+      airflow-postgres:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # =========================================================
+  # 5. VISUALIZATION (FLASK REAL-TIME/HISTORICAL + GRAFANA)
+  # =========================================================
+  dashboard:
+    build: ./src/dashboard
+    environment:
+      POSTGRES_DSN: postgresql://${POSTGRES_USER:-pid}:${POSTGRES_PASSWORD:-pidpassword}@postgres:5432/${POSTGRES_DB:-network_warehouse}
+      MONGODB_URI: mongodb://${MONGO_USER:-pid}:${MONGO_PASSWORD:-pidpassword}@mongodb:27017/${MONGO_DATABASE:-network_telemetry}?authSource=admin
+      MONGO_DATABASE: ${MONGO_DATABASE:-network_telemetry}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-network_master}
+      MYSQL_USER: ${MYSQL_USER:-pid}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-pidpassword}
+    ports:
+      - "${DASHBOARD_PORT:-5000}:5000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./src/etl:/app/etl:ro
+    restart: unless-stopped
 
   grafana:
     image: grafana/grafana:10.4.2
     ports:
-      - "3000:3000"
+      - "${GRAFANA_PORT:-3000}:3000"
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/network-campus.json
+      POSTGRES_DB: ${POSTGRES_DB:-network_warehouse}
+      POSTGRES_USER: ${POSTGRES_USER:-pid}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pidpassword}
     volumes:
       - grafana_data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
+  mosquitto_data:
+  kafka_data:
   mysql_data:
   mongo_data:
   postgres_data:

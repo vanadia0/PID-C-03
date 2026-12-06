@@ -127,14 +127,16 @@
                 "minimum": 0
               },
               "rssi_avg_dbm": {
-                "type": "number",
-                "minimum": -100,
-                "maximum": 0
+                "oneOf": [
+                  {"type": "number", "minimum": -100, "maximum": 0},
+                  {"type": "string"}
+                ]
               },
               "channel_util_pct": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 100
+                "oneOf": [
+                  {"type": "number", "minimum": 0, "maximum": 100},
+                  {"type": "string"}
+                ]
               }
             },
             "additionalProperties": false
@@ -164,13 +166,16 @@
             ],
             "properties": {
               "latency_ms": {
-                "type": "number",
-                "minimum": 0
+                "oneOf": [
+                  {"type": "number", "minimum": 0},
+                  {"type": "string"}
+                ]
               },
               "packet_loss_pct": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 100
+                "oneOf": [
+                  {"type": "number", "minimum": 0, "maximum": 100},
+                  {"type": "string"}
+                ]
               },
               "target": {
                 "type": "string",

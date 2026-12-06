@@ -3,74 +3,247 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Network Campus Telemetry</title>
+  <title>PID-C-03 | Network Campus Telemetry</title>
   <style>
-    body { margin: 0; font-family: Arial, sans-serif; background: #eef3f8; color: #183153; }
-    header { background: #183153; color: white; padding: 18px 24px; }
-    main { max-width: 1180px; margin: auto; padding: 20px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
-    .card { background: white; border-radius: 8px; padding: 16px; box-shadow: 0 2px 8px #ccd6e0; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { text-align: left; border-bottom: 1px solid #dde5ed; padding: 8px; }
-    button { background: #2266b3; color: white; border: 0; border-radius: 5px; padding: 10px 14px; cursor: pointer; }
+    body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; background: #eef3f8; color: #183153; }
+    header { background: #183153; color: white; padding: 18px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    header h1 { margin: 0; font-size: 20px; }
+    header small { color: #b9d4f5; }
+    main { max-width: 1280px; margin: auto; padding: 20px; }
+    h2 { margin-top: 0; font-size: 16px; color: #183153; }
+    .section-title { margin: 24px 0 12px; padding-bottom: 6px; border-bottom: 2px solid #2266b3; font-size: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; }
+    .card { background: white; border-radius: 8px; padding: 16px; box-shadow: 0 2px 8px rgba(24,49,83,0.08); overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; border-bottom: 1px solid #dde5ed; padding: 7px 8px; }
+    th { background: #f5f8fc; font-weight: 600; }
+    button { background: #2266b3; color: white; border: 0; border-radius: 5px; padding: 10px 14px; cursor: pointer; font-weight: 600; }
+    button:hover { background: #1a5291; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 700; }
+    .ok { background: #d4f5e2; color: #146c43; }
+    .warn { background: #fff3cd; color: #997404; }
+    .err { background: #f8d7da; color: #b02a37; }
+    .meta-links a { color: #d8ebff; margin-left: 14px; text-decoration: none; font-size: 13px; }
+    .meta-links a:hover { text-decoration: underline; }
   </style>
 </head>
 <body>
-  <header><h1>Network Campus Telemetry</h1></header>
+  <header>
+    <div>
+      <h1>PID-C-03 — Pemantauan Jaringan Kampus (Varian B)</h1>
+      <small>Simulator → MQTT → Kafka → Spark Streaming → MongoDB → MySQL + Airflow ETL → PostgreSQL Warehouse → Grafana &amp; Flask</small>
+    </div>
+    <div class="meta-links">
+      <a href="http://localhost:3000" target="_blank">Grafana (:3000)</a>
+      <a href="http://localhost:8080" target="_blank">Airflow (:8080)</a>
+    </div>
+  </header>
+
   <main>
     <div class="grid">
-      <section class="card"><h2>Status Sistem</h2><div id="status">Memuat...</div></section>
-      <section class="card"><h2>Aksi Demo</h2><button onclick="runEtl()">Jalankan ETL 7 Hari</button><div id="etl"></div></section>
-      <section class="card"><h2>Gedung Bermasalah</h2><div id="buildings"></div></section>
-      <section class="card"><h2>Data Quality</h2><div id="quality"></div></section>
+      <section class="card">
+        <h2>Status Pipeline</h2>
+        <div id="status">Memuat...</div>
+      </section>
+      <section class="card">
+        <h2>Master Threshold (MySQL)</h2>
+        <div id="thresholds">Memuat...</div>
+      </section>
+      <section class="card">
+        <h2>Aksi Batch ETL &amp; Warehouse</h2>
+        <p style="font-size:13px;margin:0 0 10px">Memuat data historis 7 hari + data streaming MongoDB menggunakan master data MySQL.</p>
+        <button onclick="runEtl()">Jalankan ETL 7 Hari</button>
+        <div id="etl" style="margin-top:8px;font-size:13px"></div>
+      </section>
     </div>
-    <section class="card" style="margin-top:16px">
-      <h2>Tren Kepatuhan SLA Harian</h2><div id="sla"></div>
-    </section>
-    <section class="card" style="margin-top:16px">
-      <h2>Alert Terbaru</h2><div id="alerts"></div>
-    </section>
+
+    <h3 class="section-title">Bagian 1 — Tampilan Real-Time (Spark Structured Streaming, Refresh 5 detik)</h3>
+    <div class="grid-2">
+      <section class="card">
+        <h2>Agregat Streaming 1 Menit per Gedung</h2>
+        <div id="rt-metrics">Menunggu data streaming...</div>
+      </section>
+      <section class="card">
+        <h2>SLA Streaming Window 5 Menit (P95 &amp; Packet Loss)</h2>
+        <div id="rt-sla">Menunggu data streaming...</div>
+      </section>
+    </div>
+    <div class="grid-2" style="margin-top:16px">
+      <section class="card">
+        <h2>Alert Streaming Real-Time (SLA, Anomali Trafik, Heartbeat)</h2>
+        <div id="rt-alerts">Menunggu alert streaming...</div>
+      </section>
+      <section class="card">
+        <h2>Status Perangkat Real-Time (Heartbeat &gt; 120s = Offline)</h2>
+        <div id="rt-devices">Menunggu heartbeat perangkat...</div>
+      </section>
+    </div>
+
+    <h3 class="section-title">Bagian 2 — Analisis Historis 7 Hari (Data Warehouse Star Schema)</h3>
+    <div class="grid">
+      <section class="card">
+        <h2>Gedung Paling Bermasalah (7 Hari)</h2>
+        <div id="buildings"></div>
+      </section>
+      <section class="card">
+        <h2>Data Quality: Disisipkan vs Tertangkap (Warehouse)</h2>
+        <div id="quality"></div>
+      </section>
+      <section class="card">
+        <h2>Data Quality Live (Streaming)</h2>
+        <div id="rt-quality"></div>
+      </section>
+    </div>
+    <div class="grid-2" style="margin-top:16px">
+      <section class="card">
+        <h2>Tren Kepatuhan SLA Harian per Gedung</h2>
+        <div id="sla"></div>
+      </section>
+      <section class="card">
+        <h2>Riwayat Alert Warehouse</h2>
+        <div id="alerts"></div>
+      </section>
+    </div>
   </main>
+
   <script>
-    async function getJson(url) { const response = await fetch(url); return response.json(); }
+    async function getJson(url) {
+      try {
+        const res = await fetch(url);
+        return await res.json();
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function badge(ok, textOk, textFail) {
+      return `<span class="badge ${ok ? "ok" : "err"}">${ok ? textOk : textFail}</span>`;
+    }
+
+    function fmtTime(val) {
+      if (!val) return "-";
+      return String(val).replace("T", " ").slice(0, 19);
+    }
+
     function table(rows, columns) {
-      if (!rows.length) return "<p>Belum ada data</p>";
+      if (!rows || !rows.length) return "<p style='color:#6b7c93;font-size:13px'>Belum ada data</p>";
       return `<table><thead><tr>${columns.map(c => `<th>${c.label}</th>`).join("")}</tr></thead><tbody>` +
-        rows.map(row => `<tr>${columns.map(c => `<td>${row[c.key] ?? "-"}</td>`).join("")}</tr>`).join("") +
+        rows.map(row => `<tr>${columns.map(c => `<td>${c.render ? c.render(row) : (row[c.key] ?? "-")}</td>`).join("")}</tr>`).join("") +
         "</tbody></table>";
     }
-    async function refresh() {
+
+    async function refreshRealtime() {
       const status = await getJson("/api/status");
-      document.getElementById("status").innerText = status.status;
+      if (status && status.checks) {
+        const c = status.checks;
+        document.getElementById("status").innerHTML =
+          `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">` +
+          `MySQL ${badge(c.mysql, "OK", "OFF")} ` +
+          `MongoDB ${badge(c.mongo, "OK", "OFF")} ` +
+          `Warehouse ${badge(c.warehouse, "OK", "OFF")} ` +
+          `Streaming ${badge(c.streaming_active, "LIVE", "IDLE")}` +
+          `</div>`;
+      }
+
+      const rtMetrics = await getJson("/api/realtime/metrics");
+      document.getElementById("rt-metrics").innerHTML = table(rtMetrics.slice(0, 8), [
+        {key:"window_start", label:"Window 1m", render: r => fmtTime(r.window_start)},
+        {key:"building_name", label:"Gedung"},
+        {key:"total_traffic_mbps", label:"Trafik (Mbps)"},
+        {key:"total_wifi_clients", label:"Klien WiFi"},
+        {key:"avg_latency_ms", label:"Latensi (ms)"}
+      ]);
+
+      const rtSla = await getJson("/api/realtime/sla");
+      document.getElementById("rt-sla").innerHTML = table(rtSla.slice(0, 8), [
+        {key:"window_start", label:"Window 5m", render: r => fmtTime(r.window_start)},
+        {key:"building_name", label:"Gedung"},
+        {key:"latency_p95_ms", label:"P95 (ms)"},
+        {key:"packet_loss_pct", label:"Loss (%)"},
+        {key:"compliant", label:"SLA", render: r => badge(r.compliant, "PATUH", "MELANGGAR")}
+      ]);
+
+      const rtAlerts = await getJson("/api/realtime/alerts");
+      document.getElementById("rt-alerts").innerHTML = table(rtAlerts.slice(0, 10), [
+        {key:"event_timestamp", label:"Waktu", render: r => fmtTime(r.event_timestamp)},
+        {key:"building_name", label:"Gedung"},
+        {key:"alert_code", label:"Kode"},
+        {key:"message", label:"Keterangan"}
+      ]);
+
+      const rtDevices = await getJson("/api/realtime/devices");
+      document.getElementById("rt-devices").innerHTML = table(rtDevices.slice(0, 12), [
+        {key:"device_id", label:"Perangkat"},
+        {key:"device_type", label:"Tipe"},
+        {key:"building_name", label:"Gedung"},
+        {key:"status", label:"Status", render: r => badge(r.status === "online", "ONLINE", "OFFLINE")},
+        {key:"seconds_since_seen", label:"Diam (s)"}
+      ]);
+
+      const rtQuality = await getJson("/api/realtime/quality");
+      document.getElementById("rt-quality").innerHTML = table(rtQuality, [
+        {key:"issue_type", label:"Jenis"},
+        {key:"inserted_count", label:"Disisipkan"},
+        {key:"caught_count", label:"Tertangkap"}
+      ]);
+    }
+
+    async function refreshHistorical() {
+      const master = await getJson("/api/master");
+      if (master && master.thresholds) {
+        document.getElementById("thresholds").innerHTML = table(master.thresholds, [
+          {key:"threshold_name", label:"Parameter"},
+          {key:"threshold_value", label:"Nilai"},
+          {key:"unit", label:"Satuan"}
+        ]);
+      }
+
       const buildings = await getJson("/api/buildings");
       document.getElementById("buildings").innerHTML = table(buildings, [
-        {key:"building_name", label:"Gedung"}, {key:"avg_compliance_pct", label:"SLA %"},
-        {key:"avg_latency_p95_ms", label:"P95 ms"}, {key:"avg_packet_loss_pct", label:"Loss %"}
+        {key:"building_name", label:"Gedung"},
+        {key:"alert_count", label:"Total Alert"},
+        {key:"avg_compliance_pct", label:"SLA %"},
+        {key:"avg_latency_p95_ms", label:"P95 ms"}
       ]);
+
       const quality = await getJson("/api/quality");
       document.getElementById("quality").innerHTML = table(quality, [
-        {key:"issue_type", label:"Jenis"}, {key:"inserted_count", label:"Disisipkan"}, {key:"caught_count", label:"Tertangkap"}
+        {key:"issue_type", label:"Jenis Data Kotor"},
+        {key:"inserted_count", label:"Disisipkan"},
+        {key:"caught_count", label:"Tertangkap"}
       ]);
+
       const sla = await getJson("/api/sla");
-      document.getElementById("sla").innerHTML = table(sla, [
-        {key:"date_value", label:"Tanggal"}, {key:"building_name", label:"Gedung"},
-        {key:"compliance_pct", label:"SLA %"}, {key:"latency_p95_ms", label:"P95 ms"}
+      document.getElementById("sla").innerHTML = table(sla.slice(0, 14), [
+        {key:"date_value", label:"Tanggal"},
+        {key:"building_name", label:"Gedung"},
+        {key:"compliance_pct", label:"SLA %"},
+        {key:"latency_p95_ms", label:"Max P95 ms"},
+        {key:"packet_loss_pct", label:"Max Loss %"}
       ]);
+
       const alerts = await getJson("/api/alerts");
-      document.getElementById("alerts").innerHTML = table(alerts, [
-        {key:"building_name", label:"Gedung"}, {key:"alert_name", label:"Jenis"},
-        {key:"severity", label:"Level"}, {key:"message", label:"Pesan"}
+      document.getElementById("alerts").innerHTML = table(alerts.slice(0, 15), [
+        {key:"full_timestamp", label:"Waktu", render: r => fmtTime(r.full_timestamp)},
+        {key:"building_name", label:"Gedung"},
+        {key:"alert_name", label:"Jenis"},
+        {key:"message", label:"Pesan"}
       ]);
     }
+
     async function runEtl() {
-      document.getElementById("etl").innerText = "Menjalankan...";
-      const response = await fetch("/api/run-etl", {method:"POST"});
-      const result = await response.json();
-      document.getElementById("etl").innerText = response.ok ? "ETL selesai" : result.error;
-      refresh();
+      document.getElementById("etl").innerText = "Menjalankan ETL 7 hari + streaming...";
+      const res = await fetch("/api/run-etl", {method:"POST"});
+      const result = await res.json();
+      document.getElementById("etl").innerText = res.ok ? "ETL selesai: " + result.output : "Error: " + result.error;
+      refreshHistorical();
     }
-    refresh();
-    setInterval(refresh, 30000);
+
+    refreshRealtime();
+    refreshHistorical();
+    setInterval(refreshRealtime, 5000);
+    setInterval(refreshHistorical, 30000);
   </script>
 </body>
 </html>

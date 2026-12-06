@@ -42,6 +42,23 @@ class CampusSimulatorTests(unittest.TestCase):
             {"counter_reset", "inconsistent_unit", "missing_heartbeat"},
         )
 
+    def test_ambiguous_unit_injection_sets_unknown_throughput(self):
+        switch = {
+            "device_id": "SW-B01-01",
+            "device_type": "switch",
+            "building_id": "B-01",
+        }
+        payload = generate_payload(
+            switch,
+            now=datetime(2026, 11, 23, 10, 30, tzinfo=timezone.utc),
+            rng_seed=7,
+        )
+        config = QualityConfig(ambiguous_unit_probability=1.0)
+        injected_payload, events = inject_quality(payload, config, rng_seed=7)
+
+        self.assertEqual(injected_payload["data"]["port_in_mbps"], "unknown")
+        self.assertEqual(events, ["ambiguous_unit"])
+
     def test_load_factor_is_higher_during_class_hours_and_flash_crowd(self):
         class_hour = datetime(2026, 11, 23, 14, 0, tzinfo=timezone.utc)
         night = datetime(2026, 11, 23, 2, 0, tzinfo=timezone.utc)
@@ -51,6 +68,44 @@ class CampusSimulatorTests(unittest.TestCase):
 
         self.assertGreater(normal, calculate_load_factor(night))
         self.assertGreater(crowded, normal)
+
+    def test_flash_crowd_probe_breaches_sla_thresholds(self):
+        probe = {
+            "device_id": "LP-B02-01",
+            "device_type": "latency_probe",
+            "building_id": "B-02",
+        }
+        payload = generate_payload(
+            probe,
+            now=datetime(2026, 11, 23, 10, 30, tzinfo=timezone.utc),
+            load_factor=2.6,
+            rng_seed=11,
+            flash_crowd=True,
+        )
+        self.assertGreater(payload["data"]["latency_ms"], 100.0)
+        self.assertGreater(payload["data"]["packet_loss_pct"], 2.0)
+
+    def test_switch_counter_state_is_cumulative(self):
+        switch = {
+            "device_id": "SW-B01-01",
+            "device_type": "switch",
+            "building_id": "B-01",
+        }
+        state = {"errors": 10, "uptime_s": 86400}
+        first = generate_payload(
+            switch,
+            now=datetime(2026, 11, 23, 10, 30, 0, tzinfo=timezone.utc),
+            rng_seed=1,
+            counter_state=state,
+        )
+        second = generate_payload(
+            switch,
+            now=datetime(2026, 11, 23, 10, 30, 1, tzinfo=timezone.utc),
+            rng_seed=2,
+            counter_state=state,
+        )
+        self.assertGreater(second["data"]["uptime_s"], first["data"]["uptime_s"])
+        self.assertGreaterEqual(second["data"]["errors"], first["data"]["errors"])
 
     def test_inventory_and_payload_contract_for_every_device_type(self):
         inventory = load_inventory(ROOT / "config" / "campus.json")

@@ -42,6 +42,7 @@ def run_bridge() -> None:
     try:
         import paho.mqtt.client as mqtt
         from kafka import KafkaProducer
+        from kafka.errors import NoBrokersAvailable
     except ImportError as exc:
         raise SystemExit("Dependensi bridge belum terpasang") from exc
 
@@ -49,16 +50,26 @@ def run_bridge() -> None:
     mqtt_port = int(os.getenv("MQTT_PORT", "1883"))
     kafka_bootstrap = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
     kafka_topic = os.getenv("KAFKA_TOPIC", "campus.telemetry")
+    kafka_audit_topic = os.getenv("KAFKA_AUDIT_TOPIC", "campus.audit")
 
-    producer = KafkaProducer(
-        bootstrap_servers=kafka_bootstrap,
-        value_serializer=lambda value: json.dumps(value).encode("utf-8"),
-        key_serializer=lambda value: value.encode("utf-8") if value else None,
-    )
+    producer = None
+    while producer is None:
+        try:
+            producer = KafkaProducer(
+                bootstrap_servers=kafka_bootstrap,
+                value_serializer=lambda value: json.dumps(value).encode("utf-8"),
+                key_serializer=lambda value: value.encode("utf-8") if value else None,
+            )
+        except NoBrokersAvailable:
+            time.sleep(2)
 
     def on_message(_client: Any, _userdata: Any, message: Any) -> None:
         try:
             payload = json.loads(message.payload.decode("utf-8"))
+            if message.topic.startswith("campus/audit/"):
+                key = str(payload.get("device_id") or "audit")
+                producer.send(kafka_audit_topic, key=key, value=payload)
+                return
             key, value, topic = build_kafka_record(
                 payload,
                 mqtt_topic=message.topic,
@@ -68,10 +79,19 @@ def run_bridge() -> None:
         except (json.JSONDecodeError, KeyError, UnicodeDecodeError):
             return
 
+    def on_connect(conn_client: Any, *_args: Any) -> None:
+        conn_client.subscribe("campus/telemetry/#", qos=1)
+        conn_client.subscribe("campus/audit/#", qos=1)
+
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    client.on_connect = on_connect
     client.on_message = on_message
-    client.connect(mqtt_host, mqtt_port, keepalive=60)
-    client.subscribe("campus/telemetry/#", qos=1)
+    while True:
+        try:
+            client.connect(mqtt_host, mqtt_port, keepalive=60)
+            break
+        except OSError:
+            time.sleep(2)
     client.loop_start()
 
     stopping = False

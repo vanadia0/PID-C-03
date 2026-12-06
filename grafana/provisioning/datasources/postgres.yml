@@ -5,10 +5,10 @@ datasources:
     type: postgres
     access: proxy
     url: postgres:5432
-    database: network_warehouse
-    user: pid
+    database: ${POSTGRES_DB}
+    user: ${POSTGRES_USER}
     secureJsonData:
-      password: pidpassword
+      password: ${POSTGRES_PASSWORD}
     jsonData:
       sslmode: disable
       postgresVersion: 1500

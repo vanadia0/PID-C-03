@@ -1,3 +1,11 @@
 .env
+.venv/
+venv/
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.vscode/
+.scratch/
+*_data/
+*.db
+*.sqlite*
